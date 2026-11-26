@@ -3,9 +3,6 @@ description: Evaluates a pull request's Terraform changes, or a Terraform plan, 
 author: Nimzo
 
 inputs:
-  nimzo-url:
-    description: URL of Nimzo, without a path. The CLI calls the API under it, and the policy links in the comment and annotations point at it.
-    default: https://staging.nimzo.dev
   nimzo-token:
     # Not `required`: a fork's pull request gets an empty secret, and the action then says why it cannot evaluate it.
     description: Organization API key (ak_…) the Nimzo CLI sends to the governance API, created by an Admin in Nimzo under Settings → API keys. Required.
@@ -13,8 +10,11 @@ inputs:
     description: Token that lists the pull request's changed files, downloads the Nimzo CLI from GitHub Packages, writes the pull request comment, and finds the job's check run among the workflow run's jobs to write the verdict on it.
     default: ${{ github.token }}
   nimzo-version:
-    description: Version of the Nimzo CLI to download from ghcr.io/nimzo/nimzo-cli, a tag or the digest of its manifest.
+    description: Version of the Nimzo CLI to download from the nimzo-cli-package, a tag or the digest of its manifest.
     default: latest
+  nimzo-cli-package:
+    description: Package of ghcr.io the Nimzo CLI is downloaded from, as owner/name. The CLI binary decides which Nimzo the action calls and links to.
+    default: nimzo/nimzo-cli
   enable-comments:
     description: Whether to write one review comment per finding of the changed files under Files changed, with the policy, a prompt for an AI assistant and the suggested fixes the diff shows, a single one applied in one click. The findings then get no annotation. The summary comment is written either way.
     default: "false"

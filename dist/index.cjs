@@ -25577,28 +25577,34 @@ var import_node_crypto2 = require("node:crypto");
 var import_promises = require("node:fs/promises");
 var import_node_path = require("node:path");
 var CLI_REGISTRY = "ghcr.io";
-var CLI_REPOSITORY = "nimzo/nimzo-cli";
 var CLI_FILE_NAME = "nimzo";
 var OCI_MANIFEST_MEDIA_TYPE = "application/vnd.oci.image.manifest.v1+json";
-async function downloadCli(version, githubToken, folder) {
+async function downloadCli(cliPackage, version, githubToken, folder) {
   if (process.platform !== "linux" || process.arch !== "x64") {
     throw new Error(`The Nimzo CLI only runs on Linux x64 runners, not on ${process.platform} ${process.arch}`);
   }
-  const registryToken = await fetchRegistryPullToken(githubToken);
-  const manifestResponse = await fetchFromRegistry(`manifests/${version}`, registryToken, OCI_MANIFEST_MEDIA_TYPE);
+  const registryToken = await fetchRegistryPullToken(cliPackage, githubToken);
+  const manifestResponse = await fetchFromRegistry(
+    cliPackage,
+    `manifests/${version}`,
+    registryToken,
+    OCI_MANIFEST_MEDIA_TYPE
+  );
   const manifestBytes = Buffer.from(await manifestResponse.arrayBuffer());
   if (version.startsWith("sha256:") && computeSha256Digest(manifestBytes) !== version) {
-    throw new Error(`The manifest downloaded from ${describeCliArtifact(version)} does not match its digest`);
+    throw new Error(
+      `The manifest downloaded from ${describeCliArtifact(cliPackage, version)} does not match its digest`
+    );
   }
   const manifest = JSON.parse(manifestBytes.toString("utf8"));
   const layer = manifest.layers?.length === 1 ? manifest.layers[0] : void 0;
   if (layer === void 0) {
-    throw new Error(`${describeCliArtifact(version)} must hold exactly one file, the CLI binary`);
+    throw new Error(`${describeCliArtifact(cliPackage, version)} must hold exactly one file, the CLI binary`);
   }
-  const blobResponse = await fetchFromRegistry(`blobs/${layer.digest}`, registryToken);
+  const blobResponse = await fetchFromRegistry(cliPackage, `blobs/${layer.digest}`, registryToken);
   const binary = Buffer.from(await blobResponse.arrayBuffer());
   if (computeSha256Digest(binary) !== layer.digest) {
-    throw new Error(`The CLI downloaded from ${describeCliArtifact(version)} does not match its digest`);
+    throw new Error(`The CLI downloaded from ${describeCliArtifact(cliPackage, version)} does not match its digest`);
   }
   await (0, import_promises.mkdir)(folder, { recursive: true });
   const path4 = (0, import_node_path.join)(folder, CLI_FILE_NAME);
@@ -25609,28 +25615,28 @@ async function downloadCli(version, githubToken, folder) {
 function computeSha256Digest(bytes) {
   return `sha256:${(0, import_node_crypto2.createHash)("sha256").update(bytes).digest("hex")}`;
 }
-async function fetchRegistryPullToken(githubToken) {
+async function fetchRegistryPullToken(cliPackage, githubToken) {
   const response = await fetch(
-    `https://${CLI_REGISTRY}/token?service=${CLI_REGISTRY}&scope=repository:${CLI_REPOSITORY}:pull`,
+    `https://${CLI_REGISTRY}/token?service=${CLI_REGISTRY}&scope=repository:${cliPackage}:pull`,
     { headers: { Authorization: `Basic ${Buffer.from(`x:${githubToken}`).toString("base64")}` } }
   );
-  assertRegistryResponseOk(response, "the registry token");
+  assertRegistryResponseOk(response, cliPackage, "the registry token");
   return (await response.json()).token;
 }
-async function fetchFromRegistry(path4, registryToken, accept) {
-  const response = await fetch(`https://${CLI_REGISTRY}/v2/${CLI_REPOSITORY}/${path4}`, {
+async function fetchFromRegistry(cliPackage, path4, registryToken, accept) {
+  const response = await fetch(`https://${CLI_REGISTRY}/v2/${cliPackage}/${path4}`, {
     headers: { Authorization: `Bearer ${registryToken}`, ...accept !== void 0 && { Accept: accept } }
   });
-  assertRegistryResponseOk(response, path4);
+  assertRegistryResponseOk(response, cliPackage, path4);
   return response;
 }
-function assertRegistryResponseOk(response, what) {
+function assertRegistryResponseOk(response, cliPackage, what) {
   if (response.ok) return;
-  const accessHint = [401, 403, 404].includes(response.status) ? `: check that the workflow grants \`packages: read\` and that the package ${CLI_REGISTRY}/${CLI_REPOSITORY} gives this repository read access` : "";
+  const accessHint = [401, 403, 404].includes(response.status) ? `: check that the workflow grants \`packages: read\` and that the package ${CLI_REGISTRY}/${cliPackage} gives this repository read access` : "";
   throw new Error(`Cannot download ${what} of the Nimzo CLI (${response.status})${accessHint}`);
 }
-function describeCliArtifact(version) {
-  return `${CLI_REGISTRY}/${CLI_REPOSITORY}${version.startsWith("sha256:") ? "@" : ":"}${version}`;
+function describeCliArtifact(cliPackage, version) {
+  return `${CLI_REGISTRY}/${cliPackage}${version.startsWith("sha256:") ? "@" : ":"}${version}`;
 }
 
 // src/cli/run.ts
@@ -25665,7 +25671,6 @@ async function runCliEvaluation(cliPath, folders, settings) {
       cwd: settings.workspace,
       env: {
         ...readProcessEnv(),
-        NIMZO_API_URL: settings.nimzoUrl,
         NIMZO_API_KEY: settings.nimzoApiKey
       },
       ignoreReturnCode: true,
@@ -25678,6 +25683,7 @@ async function runCliEvaluation(cliPath, folders, settings) {
 }
 function hideUnexpectedFolderErrors(report) {
   return {
+    appUrl: report.appUrl,
     folders: report.folders.map((folder) => {
       const message = buildShownFolderErrorMessage(folder);
       if (message === folder.message) return folder;
@@ -25696,13 +25702,19 @@ function parseCliReport(stdout, stderr, folders) {
   if (!isCliEvaluationReport(report)) {
     throw new Error(`The Nimzo CLI returned no report: ${stderr.trim() || stdout.trim() || "no output"}`);
   }
+  const { appUrl } = report;
+  if (typeof appUrl !== "string") {
+    throw new Error(
+      "The Nimzo CLI is older than this action and does not report the URL of Nimzo: set nimzo-version to latest or a newer version"
+    );
+  }
   const reportedFolders = report.folders.map((folder) => folder.path).sort();
   if (reportedFolders.join("\n") !== [...folders].sort().join("\n")) {
     throw new Error(
       `The Nimzo CLI reported on ${reportedFolders.join(", ") || "no folder"} instead of the folders sent: ${folders.join(", ")}`
     );
   }
-  return report;
+  return { ...report, appUrl };
 }
 function parseJsonOrNull(text) {
   try {
@@ -26521,7 +26533,6 @@ async function run() {
   setSecret(nimzoApiKey);
   try {
     const pullRequest = readPullRequestEvent();
-    const nimzoUrl = getInput("nimzo-url", { required: true });
     const enableComments = getBooleanInput("enable-comments");
     const enableAnnotations = readEnableAnnotationsInput(enableComments);
     const timeoutSeconds = readTimeoutInput();
@@ -26533,7 +26544,7 @@ async function run() {
       plan === null ? listChangedTerraformFolders(files, workspace) : [plan.stackFolder],
       githubToken,
       pullRequest,
-      { nimzoUrl, nimzoApiKey, timeoutSeconds, planFile: plan?.planFile ?? null, environment },
+      { nimzoApiKey, timeoutSeconds, planFile: plan?.planFile ?? null, environment },
       workspace
     );
     if (environment !== null && isEveryFolderWithoutEnvironment(report)) {
@@ -26548,11 +26559,11 @@ async function run() {
       verdict,
       snippets: readFindingSnippets(workspace, verdict.openFindings),
       repositoryUrl: buildRepositoryUrl(),
-      appUrl: nimzoUrl,
+      appUrl: report.appUrl,
       headSha: pullRequest.head.sha,
       previousState
     };
-    if (enableAnnotations) annotateFindingsWithoutLocation(verdict, nimzoUrl);
+    if (enableAnnotations) annotateFindingsWithoutLocation(verdict, report.appUrl);
     await reportVerdictInJob(verdict, buildVerdictMarkdown(content));
     if (await isEvaluatedCommitStillPullRequestHead(octokit, pullRequest)) {
       if (existingComment !== null || verdict.conclusion !== "success") {
@@ -26560,7 +26571,7 @@ async function run() {
       }
       if (enableComments) {
         await syncFindingCommentsUnlessForbidden(octokit, pullRequest, verdict, {
-          appUrl: nimzoUrl,
+          appUrl: report.appUrl,
           gitRef: pullRequest.head.ref,
           headSha: pullRequest.head.sha,
           folders: verdict.folders,
@@ -26571,7 +26582,7 @@ async function run() {
     await writeOnJobCheckRunUnlessForbidden(octokit, {
       title: verdict.title,
       summary: fitVerdictMarkdownInLimit(content, CHECK_SUMMARY_SIZE_LIMIT),
-      annotations: enableAnnotations ? buildFindingAnnotations(verdict, nimzoUrl) : []
+      annotations: enableAnnotations ? buildFindingAnnotations(verdict, report.appUrl) : []
     });
     setOutput("verdict", JSON.stringify(buildVerdictOutput(verdict, report)));
     if (verdict.conclusion === "failure") {
@@ -26594,12 +26605,13 @@ ${message}
 async function evaluateChangedFolders(folders, githubToken, pullRequest, nimzo, workspace) {
   if (folders.length === 0) {
     info("No Terraform change in this pull request");
-    return { folders: [] };
+    return { appUrl: "", folders: [] };
   }
   info(
     nimzo.planFile === null ? `Changed Terraform folders: ${folders.join(", ")}` : `Terraform plan ${nimzo.planFile}, with the code of ${folders.join(", ")}`
   );
   const cliPath = await downloadCli(
+    readCliPackageInput(),
     getInput("nimzo-version", { required: true }),
     githubToken,
     (0, import_node_path4.join)(process.env["RUNNER_TEMP"] ?? workspace, "nimzo-cli")
@@ -26727,6 +26739,13 @@ function readTimeoutInput() {
     throw new Error(`The timeout input must be a positive whole number of seconds, not "${value}"`);
   }
   return seconds;
+}
+function readCliPackageInput() {
+  const value = getInput("nimzo-cli-package", { required: true });
+  if (!/^[a-z0-9-]+\/[a-z0-9._-]+$/.test(value)) {
+    throw new Error(`The nimzo-cli-package input must be a package of ghcr.io as owner/name, not "${value}"`);
+  }
+  return value;
 }
 function readPullRequestEvent() {
   if (context2.payload.pull_request === void 0) {

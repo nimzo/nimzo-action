@@ -46,17 +46,17 @@ jobs:
           nimzo-token: ${{ secrets.NIMZO_TOKEN }}
 ```
 
-| Input                | Default                     | Description                                                                                                                          |
-| -------------------- | --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
-| `nimzo-url`          | `https://staging.nimzo.dev` | URL of Nimzo, without a path: the CLI calls the API under it, and the policy links in the comment and annotations point at it        |
-| `nimzo-token`        | required                    | Organization API key (`ak_…`) the Nimzo CLI sends to the governance API, see [Token](#token)                                         |
-| `github-token`       | `${{ github.token }}`       | Token the action calls GitHub with, see [Permissions](#permissions)                                                                  |
-| `nimzo-version`      | `latest`                    | Tag of `ghcr.io/nimzo/nimzo-cli` to run, or the digest (`sha256:…`) of its manifest                                                  |
-| `enable-comments`    | `false`                     | Writes a review comment on each finding of the changed files, with the fixes Nimzo suggests, instead of annotations                  |
-| `enable-annotations` | `true`                      | Annotates each finding on its line, unless `enable-comments` is `true`; `false` leaves the findings out of the annotations           |
-| `plan-file`          | unset                       | Terraform plan JSON to evaluate instead of the changed folders, written into its stack folder, see [Terraform plan](#terraform-plan) |
-| `environment`        | unset                       | Name of the environment of the stack to evaluate, see [Environment](#environment)                                                    |
-| `timeout`            | the CLI's (300)             | Seconds the CLI waits for the evaluation of each folder, see [Timeout](#timeout)                                                     |
+| Input                | Default               | Description                                                                                                                          |
+| -------------------- | --------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| `nimzo-token`        | required              | Organization API key (`ak_…`) the Nimzo CLI sends to the governance API, see [Token](#token)                                         |
+| `github-token`       | `${{ github.token }}` | Token the action calls GitHub with, see [Permissions](#permissions)                                                                  |
+| `nimzo-version`      | `latest`              | Tag of the CLI package to run, or the digest (`sha256:…`) of its manifest                                                            |
+| `nimzo-cli-package`  | `nimzo/nimzo-cli`     | Package of `ghcr.io` the CLI is downloaded from, see [Staging](#staging)                                                             |
+| `enable-comments`    | `false`               | Writes a review comment on each finding of the changed files, with the fixes Nimzo suggests, instead of annotations                  |
+| `enable-annotations` | `true`                | Annotates each finding on its line, unless `enable-comments` is `true`; `false` leaves the findings out of the annotations           |
+| `plan-file`          | unset                 | Terraform plan JSON to evaluate instead of the changed folders, written into its stack folder, see [Terraform plan](#terraform-plan) |
+| `environment`        | unset                 | Name of the environment of the stack to evaluate, see [Environment](#environment)                                                    |
+| `timeout`            | the CLI's (300)       | Seconds the CLI waits for the evaluation of each folder, see [Timeout](#timeout)                                                     |
 
 ### Permissions
 
@@ -102,7 +102,9 @@ An evaluation ends once Nimzo has suggested the fixes of its findings, which can
 
 ### Staging
 
-`https://staging.nimzo.dev` is only reachable from the Nimzo tailnet. To use it, Nimzo gives you a Tailscale OAuth client: store its client ID and secret as repository secrets, and join the tailnet with the [Tailscale action](https://github.com/tailscale/github-action) before the Nimzo action:
+The CLI binary decides which Nimzo the action calls and links to. The staging build is in the private package `nimzo/nimzo-cli-staging`: Nimzo grants your repository read access to it, and you set `nimzo-cli-package: nimzo/nimzo-cli-staging`.
+
+Staging is only reachable from the Nimzo tailnet. To use it, Nimzo gives you a Tailscale OAuth client: store its client ID and secret as repository secrets, and join the tailnet with the [Tailscale action](https://github.com/tailscale/github-action) before the Nimzo action:
 
 ```yaml
 - uses: tailscale/github-action@064b10558093f38325e838ddea35486bdc6b1d5c # v4.4.0
@@ -113,6 +115,7 @@ An evaluation ends once Nimzo has suggested the fixes of its findings, which can
 - uses: nimzo/nimzo-action@main
   with:
     nimzo-token: ${{ secrets.NIMZO_TOKEN }}
+    nimzo-cli-package: nimzo/nimzo-cli-staging
 ```
 
 The job joins the tailnet as an ephemeral machine, and leaves it when the job ends.
